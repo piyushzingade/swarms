@@ -80,6 +80,9 @@ class HierarchicalSwarmDashboard:
         self.agent_history = {}  # Track agent outputs across loops
         self.current_loop = 0
 
+        # Tracks loops that have fully completed (drives the PROGRESS display)
+        self.completed_loops = 0
+
         # Cached layout — rebuilt once in start(), sections updated in-place
         self._layout: Optional[Layout] = None
 
@@ -199,10 +202,12 @@ class HierarchicalSwarmDashboard:
             status_text.append("RUNTIME: ", style="bold white")
             status_text.append(f"{runtime:.2f}s", style="bold green")
 
-            # Add completion percentage if loops are running
+            # Add completion percentage based on fully-finished loops.
+            # current_loop is set at loop START, so using it would show 100%
+            # before the last loop's agents have executed.
             if self.max_loops > 0:
                 completion_percent = (
-                    self.current_loop / self.max_loops
+                    self.completed_loops / self.max_loops
                 ) * 100
                 status_text.append("  |  ", style="white")
                 status_text.append("PROGRESS: ", style="bold white")
@@ -226,13 +231,16 @@ class HierarchicalSwarmDashboard:
             title="[bold white]AGENT MONITORING MATRIX[/bold white]",
             title_style="bold white",
             show_lines=True,
+            expand=True,
         )
 
-        table.add_column("AGENT ID", style="bold cyan", width=25)
-        table.add_column("LOOP", style="bold white", width=8)
-        table.add_column("STATUS", style="bold white", width=15)
-        table.add_column("TASK", style="white", width=40)
-        table.add_column("OUTPUT", style="white", width=150)
+        # Identity columns: fixed minimum widths, no wrapping.
+        # Content columns: share remaining space by ratio.
+        table.add_column("AGENT ID", style="bold cyan",  no_wrap=True, min_width=15)
+        table.add_column("LOOP",     style="bold white", no_wrap=True, min_width=7)
+        table.add_column("STATUS",   style="bold white", no_wrap=True, min_width=13)
+        table.add_column("TASK",     style="white",      ratio=2)
+        table.add_column("OUTPUT",   style="white",      ratio=3)
 
         # Display agents with their history across loops
         for agent_name, history in self.agent_history.items():
@@ -334,7 +342,7 @@ class HierarchicalSwarmDashboard:
         director_text.append("CURRENT ORDERS:\n", style="bold white")
         if self.director_orders:
             for i, order in enumerate(
-                self.director_orders
+                self.director_orders[:5]
             ):  # Show first 5 orders
                 director_text.append(f"{i + 1}. ", style="bold cyan")
                 director_text.append(
@@ -366,34 +374,19 @@ class HierarchicalSwarmDashboard:
         """Create the complete dashboard layout."""
         layout = Layout()
 
-        # Split into operations status, director operations, and agents
         layout.split_column(
-            Layout(name="operations_status", size=12),
-            Layout(name="director_operations", size=12),
+            Layout(name="operations_status", size=13),
+            Layout(name="director_operations", size=11),
             Layout(name="agents", ratio=1),
         )
 
-        # Add content to each section
-        layout["operations_status"].update(
-            self._create_status_panel()
-        )
-        layout["director_operations"].update(
-            self._create_director_panel()
-        )
+        layout["operations_status"].update(self._create_status_panel())
+        layout["director_operations"].update(self._create_director_panel())
 
-        # Choose between table view and detailed view
         if self.detailed_view:
-            layout["agents"].update(
-                self._create_detailed_agents_view()
-            )
+            layout["agents"].update(self._create_detailed_agents_view())
         else:
-            layout["agents"].update(
-                Panel(
-                    self._create_agents_table(),
-                    border_style="red",
-                    padding=(1, 1),
-                )
-            )
+            layout["agents"].update(self._create_agents_table())
 
         return layout
 
@@ -420,11 +413,7 @@ class HierarchicalSwarmDashboard:
                 )
             else:
                 self._layout["agents"].update(
-                    Panel(
-                        self._create_agents_table(),
-                        border_style="red",
-                        padding=(1, 1),
-                    )
+                    self._create_agents_table()
                 )
         else:
             return
@@ -503,6 +492,11 @@ class HierarchicalSwarmDashboard:
             self.live_display.stop()
             self.console.print()
 
+    def mark_loop_complete(self):
+        """Increment the completed-loops counter and refresh progress display."""
+        self.completed_loops += 1
+        self._refresh_section("operations_status")
+
     def update_swarm_info(
         self,
         name: str,
@@ -537,7 +531,6 @@ class HierarchicalSwarmDashboard:
                 title=f"[bold white]FULL OUTPUT - {agent_name}[/bold white]",
                 border_style="red",
                 padding=(1, 2),
-                width=120,
             )
 
             # Temporarily show the full output
